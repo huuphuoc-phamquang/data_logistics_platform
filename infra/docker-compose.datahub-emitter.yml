@@ -1,0 +1,24 @@
+# Long-lived sidecar so Airflow can `docker exec` emit_lineage.py into an
+# already-running container (same pattern as spark-master in
+# docker-compose.spark.yml) instead of spinning up a fresh container with a
+# host-path bind mount + `pip install` on every DAG run. `datahub_network` is
+# the DataHub quickstart stack's own network (infra/datahub/docker-compose.
+# quickstart.yml, `networks: default: name: datahub_network`) -- declared
+# external here since this compose project doesn't own it.
+#
+# Bring up AFTER the DataHub quickstart stack (needs datahub_network to
+# already exist):
+#   docker compose -f docker-compose.datahub-emitter.yml up -d
+services:
+  datahub-emitter:
+    image: python:3.11-slim
+    container_name: datahub-emitter
+    command: ["bash", "-c", "pip install -q acryl-datahub && tail -f /dev/null"]
+    volumes:
+      - ../pipelines/datahub:/scripts
+    networks:
+      - datahub_network
+
+networks:
+  datahub_network:
+    external: true

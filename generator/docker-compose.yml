@@ -1,0 +1,52 @@
+# SwiftRoute source-system simulation.
+#
+# MinIO plays the role of ANOTHER DEPARTMENT's storage: the generator
+# uploads its outputs here, and downstream pipelines (Section 02, DP1)
+# must PULL from this boundary into the Bronze zone - never read the
+# local files directly.
+#
+# Credentials are for local development only; override via environment
+# variables in any shared setup (never commit real secrets).
+
+services:
+  minio:
+    image: minio/minio:latest
+    container_name: swiftroute-minio
+    command: server /data --console-address ":9001"
+    ports:
+      - "9000:9000"   # S3 API
+      - "9001:9001"   # web console
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-minioadmin}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-minioadmin}
+    volumes:
+      - minio_data:/data
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # run the full generation chain in a container:
+  #   docker compose run --rm generator
+  # data/ is volume-mounted so outputs land on the host; UPLOAD_TO_SOURCE=1
+  # pushes results into MinIO over the compose network (service name, not
+  # localhost).
+  generator:
+    build: .
+    image: swiftroute-gen:optimized
+    profiles: ["generate"]        # not started by plain `docker compose up`
+    environment:
+      UPLOAD_TO_SOURCE: "1"
+      MINIO_ENDPOINT: minio:9000
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-minioadmin}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-minioadmin}
+    volumes:
+      - ./data:/app/data
+      - ./reports:/app/reports
+    depends_on:
+      minio:
+        condition: service_healthy
+
+volumes:
+  minio_data:

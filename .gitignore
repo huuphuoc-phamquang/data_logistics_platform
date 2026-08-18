@@ -1,0 +1,22 @@
+# runtime artifacts - never commit
+infra/logs/
+infra/config/
+infra/plugins/
+infra/.env
+infra/datahub/.env
+pipelines/dags/__pycache__/
+
+# generated data (reproducible from generator + seed)
+generator/data/
+
+# python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+*.egg-info/
+
+# Flink dependency jars - reproducible via `mvn dependency:copy-dependencies`
+# against infra/flink_jars/pom.xml (the pom is the source of truth, keep that)
+infra/flink_jars/*.jar
+infra/flink_jars/resolved/

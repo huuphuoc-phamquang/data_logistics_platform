@@ -1,0 +1,16 @@
+# BASELINE image - deliberately naive, kept for the size comparison in
+# docs (rubric: document what the optimized build improved and by how much).
+#
+# Problems demonstrated here:
+# - full python base image (~1GB, includes compilers/docs we never use)
+# - pip cache left inside the layer
+# - COPY . . pulls everything (data/, .venv, reports) into the image
+#   unless .dockerignore saves us
+# - test dependency (pytest) baked into a runtime image
+
+FROM python:3.12
+WORKDIR /app
+COPY . .
+RUN pip install -r requirements.txt
+ENV PYTHONPATH=/app/src
+CMD ["python", "-m", "swiftroute_gen.generate_all"]

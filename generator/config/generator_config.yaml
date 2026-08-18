@@ -1,0 +1,89 @@
+# SwiftRoute Logistics - Data Generator Configuration
+# Every parameter maps to a design decision in docs/02_data_generator_offline.md
+
+random_seed: 42
+days_history: 540
+start_date: "2024-06-01"
+n_shipments: 12000
+n_regions: 8
+n_carriers: 8
+target_delay_rate: 0.12
+
+regions:
+  - London
+  - South_East
+  - Scotland
+  - Wales
+  - Midlands
+  - North_West
+  - North_East
+  - South_West
+
+# --- carriers ---
+carrier_reliability_range: [0.55, 0.97]
+carrier_max_daily_capacity_range: [40, 200]
+carrier_base_cost_range: [4.0, 12.0]        # GBP per shipment
+service_tiers: [express, standard, economy]
+
+# --- routes ---
+n_routes: 40
+route_distance_km_range: [50, 800]
+n_depot_hops_range: [1, 4]
+n_major_cities_on_route_range: [0, 4]
+
+# --- weather events ---
+weather_event_types: [snow, flood, fog, storm, high_wind]
+weather_events_per_year: 60                  # across all regions
+weather_duration_days_range: [1, 6]
+weather_winter_multiplier: 2.0               # more events Nov-Feb
+
+# --- offline data problems ---
+schema_evolution_cutover: "2025-04-01"       # declared_value / is_business exist only after
+missing_weight_volume_rate_baseline: 0.015   # BOTH columns null together (MAR)
+missing_weight_volume_rate_express: 0.06     # higher for express pickups
+skew_corridor_share: 0.45                    # share of shipments on London+South_East corridors
+duplicate_rate_offline: 0.015
+
+# --- shipment attributes ---
+tier_shares: {express: 0.25, standard: 0.45, economy: 0.30}
+business_share: 0.30
+out_of_coverage_rate: 0.12       # overflow: shipment assigned outside carrier's declared coverage
+
+# --- label generation (delay signal) ---
+# log-odds model: intercept auto-calibrated so overall delay rate ~= target
+# coefficients tuned so the Bayes ceiling (printed by shipments.py) lands
+# around 0.87-0.88, leaving a trained model in the 0.82-0.85 band
+delay_reliability_coefficient: 16.0          # * (1 - reliability_score); strongest driver
+delay_weather_odds_multiplier: [2.8, 4.5, 7.0]   # by severity 1-3, max(origin, dest)
+delay_winter_multiplier: 2.0
+delay_congestion_coefficient: 3.4            # * true congestion at origin at pickup
+delay_distance_coefficient: 2.8              # * normalized distance (0-1)
+delay_express_multiplier: 2.4
+delay_economy_multiplier: 0.70
+delay_out_of_coverage_multiplier: 1.5        # carrier inexperienced with that tier
+
+# --- traffic stream ---
+traffic_window_minutes: 15
+congestion_baseline_by_hour:
+  night: 0.10          # 00-06
+  morning_peak: 0.70   # 07-09
+  midday: 0.30         # 09-16
+  evening_peak: 0.75   # 16-19
+  evening: 0.20        # 19-24
+congestion_noise_std: 0.05
+weather_congestion_boost: 1.5
+winter_congestion_offset: 0.08
+incident_rate_per_window: 0.02               # Poisson-ish chance per region-window
+incident_types: [accident, roadwork, closure]
+
+# --- streaming data problems ---
+late_arrival_rate_baseline: 0.06
+late_arrival_rate_peak: 0.18                 # rush hour / active incident
+late_delay_min_max_minutes: [5, 60]
+traffic_burst_multiplier: 10
+duplicate_rate_stream: 0.02
+sensor_gap_rate: 0.01
+
+# --- drift hooks (kept OFF here; enabled in Section 03) ---
+drift_carrier_degradation: false
+drift_route_closure: false

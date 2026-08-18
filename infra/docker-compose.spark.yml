@@ -1,0 +1,55 @@
+# Spark cluster (DP2 silver/gold) + Gold warehouse (Postgres) + Trino (DBeaver bridge
+# into Iceberg Silver). No `networks:` override here on purpose: run from `infra/` so
+# Compose reuses the same project name ("infra") as docker-compose.airflow.yml and joins
+# the existing `infra_default` network — spark-master/trino/warehouse-postgres can then
+# reach `iceberg-rest` and `airflow-scheduler` by service name, no host.docker.internal.
+# MinIO is a separate compose project (`generator/`) and still needs host.docker.internal.
+
+services:
+  # bitnami/spark versioned tags were retired from Docker Hub's free tier in 2025 (moved
+  # to paid "Bitnami Secure Images" / unmaintained bitnamilegacy/*) -- using the official
+  # apache/spark image instead. It has no bitnami-style SPARK_MODE convenience wrapper,
+  # so master/worker are started directly via spark-class.
+  spark-master:
+    image: apache/spark:3.5.8-python3
+    container_name: spark-master
+    command: ["/opt/spark/bin/spark-class", "org.apache.spark.deploy.master.Master"]
+    ports:
+      - "8083:8080"   # master web UI (8080 taken by DataHub GMS on the host)
+      - "7077:7077"   # spark master RPC
+      - "4040:4040"   # per-application UI (most recent app)
+    volumes:
+      - ../pipelines/spark_jobs:/opt/spark_jobs
+
+  spark-worker:
+    image: apache/spark:3.5.8-python3
+    container_name: spark-worker
+    command: ["/opt/spark/bin/spark-class", "org.apache.spark.deploy.worker.Worker",
+              "spark://spark-master:7077", "--cores", "2", "--memory", "2g"]
+    volumes:
+      - ../pipelines/spark_jobs:/opt/spark_jobs
+    depends_on:
+      - spark-master
+
+  warehouse-postgres:
+    image: postgres:16
+    container_name: warehouse-postgres
+    environment:
+      POSTGRES_USER: warehouse
+      POSTGRES_PASSWORD: warehouse
+      POSTGRES_DB: swiftroute_warehouse
+    ports:
+      - "5433:5432"   # DBeaver connects here directly for Gold (obt_*)
+    volumes:
+      - warehouse_postgres_data:/var/lib/postgresql/data
+
+  trino:
+    image: trinodb/trino:latest
+    container_name: trino
+    ports:
+      - "8082:8080"   # DBeaver connects here for Silver (Iceberg dim_*/fact_* via catalog "iceberg")
+    volumes:
+      - ./conf/trino/catalog:/etc/trino/catalog
+
+volumes:
+  warehouse_postgres_data:

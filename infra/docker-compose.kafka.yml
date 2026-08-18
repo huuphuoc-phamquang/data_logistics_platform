@@ -1,0 +1,77 @@
+# Kafka (KRaft, no ZooKeeper) + Schema Registry + Flink -- streaming ingestion for
+# traffic_events, replacing the DP1b batch stand-in (see pipelines/dags/dp1b_ingest_traffic_bronze.py
+# docstring for the deprecation note). Pattern reused from l7_ingestion_layer/ and
+# l10_transformation_layer_2/ (same KRaft single-node Kafka, same Flink 1.19 image).
+#
+# No `networks:` override here on purpose: run from `infra/` so Compose reuses the
+# "infra" project name and joins the existing `infra_default` network -- Flink can
+# then reach `iceberg-rest` by service name, matching the pattern already used by
+# Spark/Trino. MinIO is a separate compose project and still needs host.docker.internal.
+
+services:
+  kafka:
+    image: confluentinc/cp-kafka:latest
+    container_name: kafka
+    ports:
+      - "9094:9094"   # 9092 already taken on the host by DataHub's own Kafka broker
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://kafka:19092,CONTROLLER://kafka:9093,PLAINTEXT_HOST://0.0.0.0:9094
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:19092,PLAINTEXT_HOST://localhost:9094
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT,PLAINTEXT_HOST:PLAINTEXT
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      CLUSTER_ID: SwiftRouteKafkaCluster01
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+    volumes:
+      - kafka_data:/var/lib/kafka/data
+
+  schema-registry:
+    image: confluentinc/cp-schema-registry:latest
+    container_name: schema-registry
+    depends_on:
+      - kafka
+    ports:
+      - "8085:8081"   # host 8085 (8081 already taken by Airflow webserver on this host)
+    environment:
+      SCHEMA_REGISTRY_HOST_NAME: schema-registry
+      SCHEMA_REGISTRY_KAFKASTORE_BOOTSTRAP_SERVERS: PLAINTEXT://kafka:19092
+      SCHEMA_REGISTRY_LISTENERS: http://0.0.0.0:8081
+
+  flink-jobmanager:
+    image: flink:1.19
+    container_name: flink-jobmanager
+    command: jobmanager
+    ports:
+      - "8084:8081"   # Flink JobManager UI
+    environment:
+      FLINK_PROPERTIES: |
+        jobmanager.rpc.address: flink-jobmanager
+    volumes:
+      - ../pipelines/flink_jobs:/opt/flink_jobs
+      # `sql-client.sh -j` did not put jars where the catalog factory's own
+      # classloader looks (CREATE CATALOG kept failing with ClassNotFoundException
+      # for one Hadoop-transitive class after another). Resolved the FULL transitive
+      # closure once via `mvn dependency:copy-dependencies` (see flink_jars/pom.xml)
+      # instead of chasing individual missing classes -- 105 jars into flink_jars/resolved/,
+      # bind-mounted as a subfolder of /opt/flink/lib (Flink's classpath scan recurses).
+      - ./flink_jars/resolved:/opt/flink/lib/extra
+
+  flink-taskmanager:
+    image: flink:1.19
+    container_name: flink-taskmanager
+    command: taskmanager
+    depends_on:
+      - flink-jobmanager
+    environment:
+      FLINK_PROPERTIES: |
+        jobmanager.rpc.address: flink-jobmanager
+        taskmanager.numberOfTaskSlots: 4
+    volumes:
+      - ../pipelines/flink_jobs:/opt/flink_jobs
+      - ./flink_jars/resolved:/opt/flink/lib/extra
+
+volumes:
+  kafka_data:
